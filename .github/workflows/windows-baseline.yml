@@ -1,0 +1,53 @@
+name: Parabolic Windows baseline
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  launch-smoke:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Verify official portable release and launch its window
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'NickvisionParabolicPortable.zip'
+          $folder = Join-Path $env:RUNNER_TEMP 'parabolic'
+          $source = 'https://github.com/NickvisionApps/Parabolic/releases/download/2026.5.0/NickvisionParabolicPortable.zip'
+          $expected = 'd6c25b4968a35209b225e5342ea147eeca8091247a99bbb6d6011c64839ecf97'
+
+          Invoke-WebRequest -Uri $source -OutFile $zip
+          $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Portable release SHA-256 mismatch. Expected $expected, got $actual"
+          }
+          Expand-Archive -Path $zip -DestinationPath $folder
+
+          $app = Join-Path $folder 'Release\Nickvision.Parabolic.WinUI.exe'
+          if (-not (Test-Path $app)) {
+            throw "Expected application executable was not found: $app"
+          }
+
+          $process = Start-Process -FilePath $app -ArgumentList '--portable' -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+              Start-Sleep -Seconds 2
+              $process.Refresh()
+              if ($process.HasExited) {
+                throw "Parabolic exited during startup (exit code $($process.ExitCode))"
+              }
+            } until ($process.MainWindowHandle -ne [IntPtr]::Zero -or (Get-Date) -ge $deadline)
+            if ($process.MainWindowHandle -eq [IntPtr]::Zero) {
+              throw 'Parabolic launched but its main window did not appear within 45 seconds'
+            }
+            Write-Host 'PASS: Parabolic opened a Windows window from the verified portable release.'
+          }
+          finally {
+            if (-not $process.HasExited) {
+              Stop-Process -Id $process.Id -Force
+            }
+          }
